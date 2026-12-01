@@ -9,24 +9,56 @@ on:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cxx: g++
+            run_full: true
+          - cxx: clang++
+            run_full: false
 
     steps:
     - uses: actions/checkout@v4
+
+    - name: install clang
+      if: matrix.cxx == 'clang++'
+      run: sudo apt-get update && sudo apt-get install -y clang
 
     - name: build
       run: |
         mkdir build
         cd build
-        cmake ..
-        make
+        cmake -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} -DCMAKE_BUILD_TYPE=Release ..
+        cmake --build .
 
     - name: deterministic correctness tests
       run: timeout 2m ./coalesced_hashmap_test --correctness-only
       working-directory: build
 
     - name: full test suite
+      if: matrix.run_full
       run: timeout 15m ./coalesced_hashmap_test
       working-directory: build
+
+  sanitize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: build with sanitizers
+      run: |
+        mkdir build-san
+        cd build-san
+        cmake -DCMAKE_BUILD_TYPE=Debug -DCOALESCED_HASHMAP_SANITIZE=ON ..
+        cmake --build .
+
+    - name: deterministic correctness tests
+      run: timeout 5m ./coalesced_hashmap_test --correctness-only
+      working-directory: build-san
+      env:
+        ASAN_OPTIONS: detect_leaks=1
+        UBSAN_OPTIONS: halt_on_error=1,print_stacktrace=1
